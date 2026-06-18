@@ -17,6 +17,7 @@ import frontmatter
 
 from ..config import get_settings
 from ..models import Chunk, ChunkMetadata, SourceType
+from .pdf import parse_pdf
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$", re.MULTILINE)
 BLOCK_ID_RE = re.compile(r"\s\^([A-Za-z0-9-]+)\s*$")
@@ -109,9 +110,42 @@ def parse_markdown_note(path: Path, vault_root: Path | None = None) -> list[Chun
     return chunks
 
 
+def _is_excluded_vault_path(path: Path, vault_root: Path, *, for_pdf: bool = False) -> bool:
+    try:
+        rel = path.relative_to(vault_root)
+    except ValueError:
+        return False
+    if any(part.startswith(".") for part in rel.parts):
+        return True  # .obsidian, .trash, etc.
+    if for_pdf:
+        return False
+    folder = str(rel.parent)
+    if folder == ".":
+        folder = ""
+    if {p.lower() for p in Path(folder).parts if folder} & get_settings().exclude_folders:
+        return True
+    return False
+
+
+def _vault_folder(path: Path, vault_root: Path) -> str:
+    folder = str(path.parent.relative_to(vault_root))
+    return "" if folder == "." else folder
+
+
 def parse_vault(vault_root: Path) -> Iterator[Chunk]:
-    """Walk an Obsidian vault and yield chunks for every indexable note."""
-    for path in sorted(vault_root.rglob("*.md")):
-        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
-            continue  # .obsidian, .trash, etc.
-        yield from parse_markdown_note(path, vault_root)
+    """Walk an Obsidian vault and yield chunks for every indexable note and PDF."""
+    paths: list[Path] = []
+    for pattern in ("*.md", "*.pdf"):
+        for_pdf = pattern == "*.pdf"
+        paths.extend(
+            p
+            for p in vault_root.rglob(pattern)
+            if not _is_excluded_vault_path(p, vault_root, for_pdf=for_pdf)
+        )
+    for path in sorted(paths):
+        if path.suffix.lower() == ".md":
+            yield from parse_markdown_note(path, vault_root)
+        else:
+            for chunk in parse_pdf(path):
+                chunk.metadata.folder = _vault_folder(path, vault_root)
+                yield chunk

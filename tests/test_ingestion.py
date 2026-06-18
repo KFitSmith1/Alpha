@@ -43,6 +43,73 @@ def test_chunker_merges_small_and_splits_large_paragraphs():
     assert all(len(p) <= 1400 for p in parts)
 
 
+def test_parse_vault_includes_pdfs_under_raw(tmp_path: Path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "raw").mkdir(parents=True)
+    (vault / "note.md").write_text("# Title\n\nNote body.", encoding="utf-8")
+    pdf_path = vault / "raw" / "report.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4")
+
+    seen: list[Path] = []
+
+    def fake_parse_pdf(path: Path):
+        seen.append(path)
+        return []
+
+    monkeypatch.setattr("centurion.ingestion.markdown.parse_pdf", fake_parse_pdf)
+    monkeypatch.setattr(
+        "centurion.ingestion.markdown.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {"exclude_folders": {"raw", "archive"}, "exclude_tags": set()},
+        )(),
+    )
+    list(parse_vault(vault))
+    assert seen == [pdf_path]
+
+
+def test_parse_vault_skips_pdfs_in_hidden_folders(tmp_path: Path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / ".obsidian" / "hidden.pdf").write_bytes(b"%PDF-1.4")
+
+    seen: list[Path] = []
+
+    def fake_parse_pdf(path: Path):
+        seen.append(path)
+        return []
+
+    monkeypatch.setattr("centurion.ingestion.markdown.parse_pdf", fake_parse_pdf)
+    list(parse_vault(vault))
+    assert seen == []
+
+
+def test_parse_vault_still_indexes_pdfs_in_excluded_note_folders(tmp_path: Path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "archive").mkdir(parents=True)
+    (vault / "archive" / "old.pdf").write_bytes(b"%PDF-1.4")
+
+    seen: list[Path] = []
+
+    def fake_parse_pdf(path: Path):
+        seen.append(path)
+        return []
+
+    monkeypatch.setattr("centurion.ingestion.markdown.parse_pdf", fake_parse_pdf)
+    monkeypatch.setattr(
+        "centurion.ingestion.markdown.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {"exclude_folders": {"archive"}, "exclude_tags": set()},
+        )(),
+    )
+    chunks = list(parse_vault(vault))
+    assert seen == [vault / "archive" / "old.pdf"]
+    assert chunks == []
+
+
 def test_pdf_parsing_records_pages(tmp_path: Path):
     from pypdf import PdfWriter
 
